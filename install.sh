@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# همراه وام — نصب و به‌روزرسانی روی Ubuntu/Debian
-# نصب اول و آپدیت بعدی، هر دو با همین دستور:
+# Hamrah Vam — install and update on Ubuntu/Debian.
+# First install and later updates both use:
 #   curl -fsSL https://raw.githubusercontent.com/miladgiotin074/VamTelegramBot/main/install.sh | sudo bash
-# تغییر دامنه، توکن یا ایمیل:
+# Change the domain, token, or email:
 #   curl -fsSL https://raw.githubusercontent.com/miladgiotin074/VamTelegramBot/main/install.sh | sudo bash -s -- --reconfigure
 set -euo pipefail
 
@@ -24,20 +24,20 @@ if [[ "${1:-}" == "--reconfigure" ]]; then
 fi
 
 log() { printf '\n==> %s\n' "$1"; }
-die() { printf 'خطا: %s\n' "$1" >&2; exit 1; }
+die() { printf 'Error: %s\n' "$1" >&2; exit 1; }
 
 if [[ "${EUID}" -ne 0 ]]; then
-  die "این اسکریپت را با sudo اجرا کنید."
+  die "Run this script with sudo."
 fi
 
 if [[ ! -r /etc/os-release ]]; then
-  die "فقط Ubuntu و Debian پشتیبانی می‌شوند."
+  die "Only Ubuntu and Debian are supported."
 fi
 # shellcheck disable=SC1091
 source /etc/os-release
 case "${ID:-}" in
   ubuntu|debian) ;;
-  *) die "سیستم ${ID:-ناشناخته} پشتیبانی نمی‌شود. Ubuntu یا Debian لازم است." ;;
+  *) die "Unsupported system: ${ID:-unknown}. Ubuntu or Debian is required." ;;
 esac
 
 prompt() {
@@ -51,19 +51,19 @@ prompt() {
     return 0
   fi
   if [[ ! -r /dev/tty ]]; then
-    die "مقدار ${__name} تنظیم نشده و ترمینال هم در دسترس نیست."
+    die "${__name} is not set and no terminal is available."
   fi
 
   while true; do
     if [[ "${__secret}" == "secret" ]]; then
-      read -rs -p "${__label}: " __value </dev/tty || die "خواندن ورودی قطع شد."
+      read -rs -p "${__label}: " __value </dev/tty || die "Input was interrupted."
       printf '\n' >/dev/tty
     else
       if [[ -n "${__current}" ]]; then
-        read -r -p "${__label} [${__current}]: " __value </dev/tty || die "خواندن ورودی قطع شد."
+        read -r -p "${__label} [${__current}]: " __value </dev/tty || die "Input was interrupted."
         __value="${__value:-${__current}}"
       else
-        read -r -p "${__label}: " __value </dev/tty || die "خواندن ورودی قطع شد."
+        read -r -p "${__label}: " __value </dev/tty || die "Input was interrupted."
       fi
     fi
     __value="$(printf '%s' "${__value}" | tr -d '\r')"
@@ -71,7 +71,7 @@ prompt() {
       printf -v "${__name}" '%s' "${__value}"
       return 0
     fi
-    printf 'این مقدار نمی‌تواند خالی باشد.\n' >/dev/tty
+    printf 'This value cannot be empty.\n' >/dev/tty
   done
 }
 
@@ -89,24 +89,24 @@ load_config() {
 
 validate_settings() {
   [[ "${DOMAIN}" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$ ]] \
-    || die "دامنه نامعتبر است. فقط نام دامنه را وارد کنید، مثل app.example.com"
+    || die "Invalid domain. Enter the hostname only, for example app.example.com."
   [[ "${EMAIL}" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] \
-    || die "ایمیل گواهی SSL نامعتبر است."
+    || die "Invalid email address for the SSL certificate."
   [[ "${BOT_TOKEN}" =~ ^[0-9]{6,}:[A-Za-z0-9_-]{20,}$ ]] \
-    || die "توکن ربات شبیه توکن BotFather نیست."
+    || die "The bot token does not look like a BotFather token."
   if [[ "${SUPPORT_CONTACT}" != @* ]]; then
     SUPPORT_CONTACT="@${SUPPORT_CONTACT}"
   fi
   [[ "${SUPPORT_CONTACT}" =~ ^@[A-Za-z0-9_]{4,32}$ ]] \
-    || die "پشتیبانی باید نام کاربری تلگرام باشد، مثل @support"
+    || die "Support must be a Telegram username, for example @support."
   [[ "${DB_PASSWORD}" =~ ^[A-Za-z0-9]{24,}$ ]] \
-    || die "رمز پایگاه داده نامعتبر است."
+    || die "The database password is invalid."
 }
 
 check_bot() {
   local code
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://api.telegram.org/bot${BOT_TOKEN}/getMe" || true)"
-  [[ "${code}" == "200" ]] || die "تلگرام این توکن را نپذیرفت. توکن را از BotFather دوباره بگیرید."
+  [[ "${code}" == "200" ]] || die "Telegram rejected this token. Copy a new one from BotFather."
 }
 
 save_config() {
@@ -123,7 +123,7 @@ EOF
 }
 
 install_packages() {
-  log "نصب پیش‌نیازها"
+  log "Installing prerequisites"
   apt-get update
   apt-get install -y ca-certificates curl gnupg git nginx certbot python3-certbot-nginx postgresql postgresql-contrib openssl ufw
 
@@ -135,8 +135,8 @@ install_packages() {
     curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
     apt-get install -y nodejs
   fi
-  command -v node >/dev/null 2>&1 || die "Node.js نصب نشد."
-  command -v npm >/dev/null 2>&1 || die "npm نصب نشد."
+  command -v node >/dev/null 2>&1 || die "Node.js was not installed."
+  command -v npm >/dev/null 2>&1 || die "npm was not installed."
 }
 
 ensure_user() {
@@ -146,7 +146,7 @@ ensure_user() {
 }
 
 ensure_database() {
-  log "آماده‌سازی PostgreSQL"
+  log "Preparing PostgreSQL"
   systemctl enable --now postgresql
   if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${DB_USER}'" | grep -q 1; then
     sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE USER ${DB_USER} WITH PASSWORD '${DB_PASSWORD}'"
@@ -172,7 +172,7 @@ ensure_firewall() {
 }
 
 sync_code() {
-  log "دریافت کد"
+  log "Fetching application code"
   if [[ -d "${APP_DIR}/.git" ]]; then
     git -C "${APP_DIR}" -c safe.directory="${APP_DIR}" fetch --depth 1 origin main
     git -C "${APP_DIR}" -c safe.directory="${APP_DIR}" reset --hard origin/main
@@ -204,7 +204,7 @@ EOF
 }
 
 build_app() {
-  log "ساخت و مهاجرت پایگاه داده"
+  log "Building the app and migrating the database"
   chown -R "${APP_USER}:${APP_USER}" "${APP_DIR}"
   sudo -u "${APP_USER}" env HOME="${APP_DIR}" PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
     bash -c "cd '${APP_DIR}' && npm ci && npm run db:generate -w backend && npm run build && npm run db:migrate && npm run db:seed"
@@ -335,8 +335,8 @@ issue_certificate() {
     return 0
   fi
   if ! dns_points_here; then
-    printf '\nرکورد A دامنه %s هنوز به این سرور اشاره نمی‌کند.\n' "${DOMAIN}"
-    printf 'بعد از تنظیم DNS همین دستور را دوباره اجرا کنید تا SSL گرفته شود.\n'
+    printf '\nThe A record for %s does not point at this server yet.\n' "${DOMAIN}"
+    printf 'Point the DNS record here, then run the same command again to issue SSL.\n'
     return 1
   fi
   certbot certonly --webroot -w "${WEBROOT}" -d "${DOMAIN}" \
@@ -347,10 +347,10 @@ set_menu_button() {
   local code
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
     -H 'Content-Type: application/json' \
-    -d "{\"menu_button\":{\"type\":\"web_app\",\"text\":\"همراه وام\",\"web_app\":{\"url\":\"https://${DOMAIN}/\"}}}" \
+    -d "{\"menu_button\":{\"type\":\"web_app\",\"text\":\"Hamrah Vam\",\"web_app\":{\"url\":\"https://${DOMAIN}/\"}}}" \
     "https://api.telegram.org/bot${BOT_TOKEN}/setChatMenuButton" || true)"
   if [[ "${code}" != "200" ]]; then
-    printf 'دکمه منوی ربات تنظیم نشد. در BotFather آدرس https://%s/ را دستی وارد کنید.\n' "${DOMAIN}"
+    printf 'The bot menu button was not set. Enter https://%s/ manually in BotFather.\n' "${DOMAIN}"
   fi
 }
 
@@ -363,19 +363,19 @@ wait_for_api() {
     sleep 0.5
   done
   journalctl -u "${SERVICE_NAME}" -n 40 --no-pager || true
-  die "سرویس API بالا نیامد. لاگ را با journalctl -u ${SERVICE_NAME} ببینید."
+  die "The API service did not start. Check the log with: journalctl -u ${SERVICE_NAME}"
 }
 
 main() {
   load_config
   if [[ ! -f "${CONFIG_FILE}" || "${RECONFIGURE}" -eq 1 ]]; then
-    log "اطلاعات نصب"
-    printf 'دامنه باید از قبل به IP این سرور اشاره کند.\n' >/dev/tty || true
+    log "Installation details"
+    printf 'The domain A record must already point at this server.\n' >/dev/tty || true
   fi
-  prompt DOMAIN "دامنه، بدون https (مثال app.example.com)"
-  prompt EMAIL "ایمیل برای گواهی SSL"
-  prompt BOT_TOKEN "توکن ربات از BotFather" secret
-  prompt SUPPORT_CONTACT "نام کاربری پشتیبانی (مثال @support)"
+  prompt DOMAIN "Domain without https (example: app.example.com)"
+  prompt EMAIL "Email for the SSL certificate"
+  prompt BOT_TOKEN "Bot token from BotFather" secret
+  prompt SUPPORT_CONTACT "Support username (example: @support)"
   if [[ -z "${DB_PASSWORD}" ]]; then
     DB_PASSWORD="$(openssl rand -hex 24)"
   fi
@@ -399,13 +399,13 @@ main() {
     nginx_https
     enable_site
     set_menu_button
-    printf '\nآماده است: https://%s/\n' "${DOMAIN}"
-    printf 'در BotFather با /newapp یا Configure Mini App همین آدرس را بگذارید.\n'
+    printf '\nReady: https://%s/\n' "${DOMAIN}"
+    printf 'In BotFather, set this URL with /newapp or Configure Mini App.\n'
   else
-    printf '\nبرنامه روی خود سرور اجرا شد، ولی HTTPS هنوز فعال نیست.\n'
-    printf 'بعد از درست شدن DNS همین دستور را دوباره بزنید.\n'
+    printf '\nThe app is running on this server, but HTTPS is not active yet.\n'
+    printf 'Fix DNS, then run the same command again.\n'
   fi
-  printf 'تنظیم‌ها در %s ذخیره شده و اجرای مجدد همین دستور برنامه را به‌روز می‌کند.\n' "${CONFIG_FILE}"
+  printf 'Settings are saved in %s. Run the same command again to update the app.\n' "${CONFIG_FILE}"
 }
 
 main "$@"
