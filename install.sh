@@ -206,11 +206,34 @@ EOF
   chmod 600 "${env_file}"
 }
 
+run_as_app() {
+  sudo -u "${APP_USER}" env HOME="${APP_DIR}" PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    bash -c "cd '${APP_DIR}' && $*"
+}
+
+install_rollup_native() {
+  local arch pkg version native_dir
+  arch="$(uname -m)"
+  if [[ "${arch}" == "aarch64" || "${arch}" == "arm64" ]]; then
+    pkg="@rollup/rollup-linux-arm64-gnu"
+  else
+    pkg="@rollup/rollup-linux-x64-gnu"
+  fi
+  native_dir="${APP_DIR}/node_modules/${pkg}"
+  if [[ -d "${native_dir}" ]]; then
+    return 0
+  fi
+  version="$(run_as_app node -p "require('./node_modules/rollup/package.json').version")"
+  log "Installing ${pkg}"
+  run_as_app npm install --no-save --no-package-lock "${pkg}@${version}"
+}
+
 build_app() {
   log "Building the app and migrating the database"
   chown -R "${APP_USER}:${APP_USER}" "${APP_DIR}"
-  sudo -u "${APP_USER}" env HOME="${APP_DIR}" PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-    bash -c "cd '${APP_DIR}' && npm ci && npm run db:generate -w backend && npm run build && npm run db:migrate && npm run db:seed"
+  run_as_app npm ci
+  install_rollup_native
+  run_as_app "npm run db:generate -w backend && npm run build && npm run db:migrate && npm run db:seed"
 }
 
 write_service() {
