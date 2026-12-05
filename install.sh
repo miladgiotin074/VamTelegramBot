@@ -114,14 +114,16 @@ check_bot() {
 
 save_config() {
   mkdir -p "${CONFIG_DIR}"
-  umask 077
-  cat > "${CONFIG_FILE}" <<EOF
+  (
+    umask 077
+    cat > "${CONFIG_FILE}" <<EOF
 DOMAIN=${DOMAIN}
 EMAIL=${EMAIL}
 BOT_TOKEN=${BOT_TOKEN}
 SUPPORT_CONTACT=${SUPPORT_CONTACT}
 DB_PASSWORD=${DB_PASSWORD}
 EOF
+  )
   chmod 600 "${CONFIG_FILE}"
 }
 
@@ -187,8 +189,9 @@ sync_code() {
 
 write_env() {
   local env_file="${APP_DIR}/backend/.env"
-  umask 077
-  cat > "${env_file}" <<EOF
+  (
+    umask 077
+    cat > "${env_file}" <<EOF
 NODE_ENV=production
 HOST=127.0.0.1
 PORT=4000
@@ -202,6 +205,7 @@ RATE_LIMIT_WINDOW_MS=60000
 RATE_LIMIT_MAX=120
 VITE_API_URL=
 EOF
+  )
   chown "${APP_USER}:${APP_USER}" "${env_file}"
   chmod 600 "${env_file}"
 }
@@ -271,8 +275,10 @@ server {
     listen [::]:80;
     server_name ${DOMAIN};
 
-    location /.well-known/acme-challenge/ {
+    location ^~ /.well-known/acme-challenge/ {
+        default_type text/plain;
         root ${WEBROOT};
+        allow all;
     }
 
     root ${APP_DIR}/frontend/dist;
@@ -301,8 +307,10 @@ server {
     listen [::]:80;
     server_name ${DOMAIN};
 
-    location /.well-known/acme-challenge/ {
+    location ^~ /.well-known/acme-challenge/ {
+        default_type text/plain;
         root ${WEBROOT};
+        allow all;
     }
 
     location / {
@@ -354,8 +362,13 @@ dns_points_here() {
   [[ -n "${public_ip}" && -n "${resolved}" && "${public_ip}" == "${resolved}" ]]
 }
 
+prepare_webroot() {
+  install -d -m 755 /var/www "${WEBROOT}" "${WEBROOT}/.well-known" "${WEBROOT}/.well-known/acme-challenge"
+  chmod 755 /var/www "${WEBROOT}" "${WEBROOT}/.well-known" "${WEBROOT}/.well-known/acme-challenge"
+}
+
 issue_certificate() {
-  mkdir -p "${WEBROOT}"
+  prepare_webroot
   if [[ -f "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" ]]; then
     certbot renew --quiet || true
     return 0
@@ -365,8 +378,12 @@ issue_certificate() {
     printf 'Point the DNS record here, then run the same command again to issue SSL.\n'
     return 1
   fi
-  certbot certonly --webroot -w "${WEBROOT}" -d "${DOMAIN}" \
-    --non-interactive --agree-tos -m "${EMAIL}" --keep-until-expiring
+  if ! certbot certonly --webroot -w "${WEBROOT}" -d "${DOMAIN}" \
+    --non-interactive --agree-tos -m "${EMAIL}" --keep-until-expiring; then
+    printf '\nSSL was not issued. Let'\''s Encrypt received HTTP 403 for the challenge file.\n'
+    printf 'DNS already reaches this server. Free port 80 for this Nginx and run the command again.\n'
+    return 1
+  fi
 }
 
 set_menu_button() {
@@ -383,7 +400,7 @@ set_menu_button() {
 wait_for_api() {
   local attempt
   for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    if curl -fsS --max-time 2 http://127.0.0.1:4000/api/health >/dev/null; then
+    if curl -fsS --max-time 2 http://127.0.0.1:4000/api/health >/dev/null 2>&1; then
       return 0
     fi
     sleep 0.5
@@ -430,7 +447,7 @@ main() {
     printf 'In BotFather, set this URL with /newapp or Configure Mini App.\n'
   else
     printf '\nThe app is running on this server, but HTTPS is not active yet.\n'
-    printf 'Fix DNS, then run the same command again.\n'
+    printf 'Fix the certificate error above, then run the same command again.\n'
   fi
   printf 'Settings are saved in %s. Run the same command again to update the app.\n' "${CONFIG_FILE}"
 }
