@@ -233,6 +233,7 @@ install_rollup_native() {
 }
 
 publish_frontend() {
+  log "Allowing Nginx to read the Mini App files"
   chmod 755 /opt "${APP_DIR}" "${APP_DIR}/frontend" "${APP_DIR}/frontend/dist"
   find "${APP_DIR}/frontend/dist" -type d -exec chmod 755 {} +
   find "${APP_DIR}/frontend/dist" -type f -exec chmod 644 {} +
