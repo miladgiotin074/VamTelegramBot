@@ -1,0 +1,411 @@
+#!/usr/bin/env bash
+# همراه وام — نصب و به‌روزرسانی روی Ubuntu/Debian
+# نصب اول و آپدیت بعدی، هر دو با همین دستور:
+#   curl -fsSL https://raw.githubusercontent.com/miladgiotin074/VamTelegramBot/main/install.sh | sudo bash
+# تغییر دامنه، توکن یا ایمیل:
+#   curl -fsSL https://raw.githubusercontent.com/miladgiotin074/VamTelegramBot/main/install.sh | sudo bash -s -- --reconfigure
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+
+REPO_URL="https://github.com/miladgiotin074/VamTelegramBot.git"
+APP_DIR="/opt/vam"
+CONFIG_DIR="/etc/vam"
+CONFIG_FILE="${CONFIG_DIR}/config.env"
+WEBROOT="/var/www/certbot"
+SERVICE_NAME="vam"
+DB_NAME="vam"
+DB_USER="vam"
+APP_USER="vam"
+RECONFIGURE=0
+
+if [[ "${1:-}" == "--reconfigure" ]]; then
+  RECONFIGURE=1
+fi
+
+log() { printf '\n==> %s\n' "$1"; }
+die() { printf 'خطا: %s\n' "$1" >&2; exit 1; }
+
+if [[ "${EUID}" -ne 0 ]]; then
+  die "این اسکریپت را با sudo اجرا کنید."
+fi
+
+if [[ ! -r /etc/os-release ]]; then
+  die "فقط Ubuntu و Debian پشتیبانی می‌شوند."
+fi
+# shellcheck disable=SC1091
+source /etc/os-release
+case "${ID:-}" in
+  ubuntu|debian) ;;
+  *) die "سیستم ${ID:-ناشناخته} پشتیبانی نمی‌شود. Ubuntu یا Debian لازم است." ;;
+esac
+
+prompt() {
+  local __name="$1"
+  local __label="$2"
+  local __secret="${3:-}"
+  local __current="${!__name:-}"
+  local __value=""
+
+  if [[ -n "${__current}" && "${RECONFIGURE}" -ne 1 ]]; then
+    return 0
+  fi
+  if [[ ! -r /dev/tty ]]; then
+    die "مقدار ${__name} تنظیم نشده و ترمینال هم در دسترس نیست."
+  fi
+
+  while true; do
+    if [[ "${__secret}" == "secret" ]]; then
+      read -rs -p "${__label}: " __value </dev/tty || die "خواندن ورودی قطع شد."
+      printf '\n' >/dev/tty
+    else
+      if [[ -n "${__current}" ]]; then
+        read -r -p "${__label} [${__current}]: " __value </dev/tty || die "خواندن ورودی قطع شد."
+        __value="${__value:-${__current}}"
+      else
+        read -r -p "${__label}: " __value </dev/tty || die "خواندن ورودی قطع شد."
+      fi
+    fi
+    __value="$(printf '%s' "${__value}" | tr -d '\r')"
+    if [[ -n "${__value}" ]]; then
+      printf -v "${__name}" '%s' "${__value}"
+      return 0
+    fi
+    printf 'این مقدار نمی‌تواند خالی باشد.\n' >/dev/tty
+  done
+}
+
+load_config() {
+  DOMAIN=""
+  EMAIL=""
+  BOT_TOKEN=""
+  SUPPORT_CONTACT=""
+  DB_PASSWORD=""
+  if [[ -f "${CONFIG_FILE}" ]]; then
+    # shellcheck disable=SC1090
+    source "${CONFIG_FILE}"
+  fi
+}
+
+validate_settings() {
+  [[ "${DOMAIN}" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$ ]] \
+    || die "دامنه نامعتبر است. فقط نام دامنه را وارد کنید، مثل app.example.com"
+  [[ "${EMAIL}" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] \
+    || die "ایمیل گواهی SSL نامعتبر است."
+  [[ "${BOT_TOKEN}" =~ ^[0-9]{6,}:[A-Za-z0-9_-]{20,}$ ]] \
+    || die "توکن ربات شبیه توکن BotFather نیست."
+  if [[ "${SUPPORT_CONTACT}" != @* ]]; then
+    SUPPORT_CONTACT="@${SUPPORT_CONTACT}"
+  fi
+  [[ "${SUPPORT_CONTACT}" =~ ^@[A-Za-z0-9_]{4,32}$ ]] \
+    || die "پشتیبانی باید نام کاربری تلگرام باشد، مثل @support"
+  [[ "${DB_PASSWORD}" =~ ^[A-Za-z0-9]{24,}$ ]] \
+    || die "رمز پایگاه داده نامعتبر است."
+}
+
+check_bot() {
+  local code
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://api.telegram.org/bot${BOT_TOKEN}/getMe" || true)"
+  [[ "${code}" == "200" ]] || die "تلگرام این توکن را نپذیرفت. توکن را از BotFather دوباره بگیرید."
+}
+
+save_config() {
+  mkdir -p "${CONFIG_DIR}"
+  umask 077
+  cat > "${CONFIG_FILE}" <<EOF
+DOMAIN=${DOMAIN}
+EMAIL=${EMAIL}
+BOT_TOKEN=${BOT_TOKEN}
+SUPPORT_CONTACT=${SUPPORT_CONTACT}
+DB_PASSWORD=${DB_PASSWORD}
+EOF
+  chmod 600 "${CONFIG_FILE}"
+}
+
+install_packages() {
+  log "نصب پیش‌نیازها"
+  apt-get update
+  apt-get install -y ca-certificates curl gnupg git nginx certbot python3-certbot-nginx postgresql postgresql-contrib openssl ufw
+
+  local major=0
+  if command -v node >/dev/null 2>&1; then
+    major="$(node -p 'Number(process.versions.node.split(".")[0])')"
+  fi
+  if [[ "${major}" -lt 20 ]]; then
+    curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+    apt-get install -y nodejs
+  fi
+  command -v node >/dev/null 2>&1 || die "Node.js نصب نشد."
+  command -v npm >/dev/null 2>&1 || die "npm نصب نشد."
+}
+
+ensure_user() {
+  if ! id "${APP_USER}" >/dev/null 2>&1; then
+    useradd --system --home-dir "${APP_DIR}" --shell /usr/sbin/nologin --no-create-home "${APP_USER}"
+  fi
+}
+
+ensure_database() {
+  log "آماده‌سازی PostgreSQL"
+  systemctl enable --now postgresql
+  if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${DB_USER}'" | grep -q 1; then
+    sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE USER ${DB_USER} WITH PASSWORD '${DB_PASSWORD}'"
+  fi
+  if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'" | grep -q 1; then
+    sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${DB_NAME} OWNER ${DB_USER}"
+  fi
+  sudo -u postgres psql -v ON_ERROR_STOP=1 -c "GRANT ALL PRIVILEGES ON DATABASE ${DB_NAME} TO ${DB_USER}"
+}
+
+ensure_firewall() {
+  if command -v ufw >/dev/null 2>&1; then
+    if [[ -n "${SSH_CONNECTION:-}" ]]; then
+      local ssh_port
+      ssh_port="$(awk '{print $4}' <<< "${SSH_CONNECTION}")"
+      [[ -n "${ssh_port}" ]] && ufw allow "${ssh_port}/tcp" || true
+    fi
+    ufw allow OpenSSH || true
+    ufw allow 80/tcp
+    ufw allow 443/tcp
+    ufw --force enable
+  fi
+}
+
+sync_code() {
+  log "دریافت کد"
+  if [[ -d "${APP_DIR}/.git" ]]; then
+    git -C "${APP_DIR}" -c safe.directory="${APP_DIR}" fetch --depth 1 origin main
+    git -C "${APP_DIR}" -c safe.directory="${APP_DIR}" reset --hard origin/main
+  else
+    rm -rf "${APP_DIR}"
+    git clone --depth 1 --branch main "${REPO_URL}" "${APP_DIR}"
+  fi
+}
+
+write_env() {
+  local env_file="${APP_DIR}/backend/.env"
+  umask 077
+  cat > "${env_file}" <<EOF
+NODE_ENV=production
+HOST=127.0.0.1
+PORT=4000
+DATABASE_URL=postgresql://${DB_USER}:${DB_PASSWORD}@127.0.0.1:5432/${DB_NAME}?schema=public
+BOT_TOKEN=${BOT_TOKEN}
+AUTH_MAX_AGE_SECONDS=86400
+ALLOW_DEV_AUTH=false
+CORS_ORIGIN=https://${DOMAIN}
+SUPPORT_CONTACT=${SUPPORT_CONTACT}
+RATE_LIMIT_WINDOW_MS=60000
+RATE_LIMIT_MAX=120
+VITE_API_URL=
+EOF
+  chown "${APP_USER}:${APP_USER}" "${env_file}"
+  chmod 600 "${env_file}"
+}
+
+build_app() {
+  log "ساخت و مهاجرت پایگاه داده"
+  chown -R "${APP_USER}:${APP_USER}" "${APP_DIR}"
+  sudo -u "${APP_USER}" env HOME="${APP_DIR}" PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    bash -c "cd '${APP_DIR}' && npm ci && npm run db:generate -w backend && npm run build && npm run db:migrate && npm run db:seed"
+}
+
+write_service() {
+  cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
+[Unit]
+Description=Hamrah Vam API
+After=network.target postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=${APP_USER}
+Group=${APP_USER}
+WorkingDirectory=${APP_DIR}/backend
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+EnvironmentFile=${APP_DIR}/backend/.env
+ExecStart=$(command -v node) dist/server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable "${SERVICE_NAME}"
+  systemctl restart "${SERVICE_NAME}"
+}
+
+nginx_http() {
+  cat > "/etc/nginx/sites-available/${SERVICE_NAME}" <<EOF
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${DOMAIN};
+
+    location /.well-known/acme-challenge/ {
+        root ${WEBROOT};
+    }
+
+    root ${APP_DIR}/frontend/dist;
+    index index.html;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:4000;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+
+    location / {
+        try_files \$uri \$uri/ /index.html;
+    }
+}
+EOF
+}
+
+nginx_https() {
+  cat > "/etc/nginx/sites-available/${SERVICE_NAME}" <<EOF
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${DOMAIN};
+
+    location /.well-known/acme-challenge/ {
+        root ${WEBROOT};
+    }
+
+    location / {
+        return 301 https://\$host\$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name ${DOMAIN};
+
+    ssl_certificate /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN}/privkey.pem;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:VamSSL:10m;
+
+    root ${APP_DIR}/frontend/dist;
+    index index.html;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:4000;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+
+    location / {
+        try_files \$uri \$uri/ /index.html;
+    }
+}
+EOF
+}
+
+enable_site() {
+  ln -sfn "/etc/nginx/sites-available/${SERVICE_NAME}" "/etc/nginx/sites-enabled/${SERVICE_NAME}"
+  rm -f /etc/nginx/sites-enabled/default
+  nginx -t
+  systemctl enable nginx
+  systemctl restart nginx
+}
+
+dns_points_here() {
+  local public_ip resolved
+  public_ip="$(curl -4 -fsS --max-time 12 https://api.ipify.org || true)"
+  resolved="$(getent ahostsv4 "${DOMAIN}" | awk '{print $1; exit}')"
+  [[ -n "${public_ip}" && -n "${resolved}" && "${public_ip}" == "${resolved}" ]]
+}
+
+issue_certificate() {
+  mkdir -p "${WEBROOT}"
+  if [[ -f "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" ]]; then
+    certbot renew --quiet || true
+    return 0
+  fi
+  if ! dns_points_here; then
+    printf '\nرکورد A دامنه %s هنوز به این سرور اشاره نمی‌کند.\n' "${DOMAIN}"
+    printf 'بعد از تنظیم DNS همین دستور را دوباره اجرا کنید تا SSL گرفته شود.\n'
+    return 1
+  fi
+  certbot certonly --webroot -w "${WEBROOT}" -d "${DOMAIN}" \
+    --non-interactive --agree-tos -m "${EMAIL}" --keep-until-expiring
+}
+
+set_menu_button() {
+  local code
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
+    -H 'Content-Type: application/json' \
+    -d "{\"menu_button\":{\"type\":\"web_app\",\"text\":\"همراه وام\",\"web_app\":{\"url\":\"https://${DOMAIN}/\"}}}" \
+    "https://api.telegram.org/bot${BOT_TOKEN}/setChatMenuButton" || true)"
+  if [[ "${code}" != "200" ]]; then
+    printf 'دکمه منوی ربات تنظیم نشد. در BotFather آدرس https://%s/ را دستی وارد کنید.\n' "${DOMAIN}"
+  fi
+}
+
+wait_for_api() {
+  local attempt
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    if curl -fsS --max-time 2 http://127.0.0.1:4000/api/health >/dev/null; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  journalctl -u "${SERVICE_NAME}" -n 40 --no-pager || true
+  die "سرویس API بالا نیامد. لاگ را با journalctl -u ${SERVICE_NAME} ببینید."
+}
+
+main() {
+  load_config
+  if [[ ! -f "${CONFIG_FILE}" || "${RECONFIGURE}" -eq 1 ]]; then
+    log "اطلاعات نصب"
+    printf 'دامنه باید از قبل به IP این سرور اشاره کند.\n' >/dev/tty || true
+  fi
+  prompt DOMAIN "دامنه، بدون https (مثال app.example.com)"
+  prompt EMAIL "ایمیل برای گواهی SSL"
+  prompt BOT_TOKEN "توکن ربات از BotFather" secret
+  prompt SUPPORT_CONTACT "نام کاربری پشتیبانی (مثال @support)"
+  if [[ -z "${DB_PASSWORD}" ]]; then
+    DB_PASSWORD="$(openssl rand -hex 24)"
+  fi
+  validate_settings
+  check_bot
+  save_config
+
+  install_packages
+  ensure_user
+  ensure_database
+  ensure_firewall
+  sync_code
+  write_env
+  build_app
+  write_service
+  wait_for_api
+
+  nginx_http
+  enable_site
+  if issue_certificate; then
+    nginx_https
+    enable_site
+    set_menu_button
+    printf '\nآماده است: https://%s/\n' "${DOMAIN}"
+    printf 'در BotFather با /newapp یا Configure Mini App همین آدرس را بگذارید.\n'
+  else
+    printf '\nبرنامه روی خود سرور اجرا شد، ولی HTTPS هنوز فعال نیست.\n'
+    printf 'بعد از درست شدن DNS همین دستور را دوباره بزنید.\n'
+  fi
+  printf 'تنظیم‌ها در %s ذخیره شده و اجرای مجدد همین دستور برنامه را به‌روز می‌کند.\n' "${CONFIG_FILE}"
+}
+
+main "$@"

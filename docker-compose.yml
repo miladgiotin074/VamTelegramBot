@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: vam
+      POSTGRES_PASSWORD: vam
+      POSTGRES_DB: vam
+    ports:
+      - "5432:5432"
+    volumes:
+      - vam_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vam -d vam"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  vam_pg:

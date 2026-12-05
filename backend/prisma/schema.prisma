@@ -1,0 +1,105 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  telegramId   BigInt   @unique
+  firstName    String
+  lastName     String?
+  username     String?
+  languageCode String?
+  photoUrl     String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  calculations CalculationHistory[]
+  comparisons  LoanComparison[]
+  plans        InstallmentPlan[]
+
+  @@map("users")
+}
+
+model CalculationHistory {
+  id                 String   @id @default(cuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mode               String
+  loanAmount         Decimal  @db.Decimal(20, 2)
+  annualRate         Decimal  @db.Decimal(8, 4)
+  months             Int
+  initialPayment     Decimal  @db.Decimal(20, 2)
+  additionalFees     Decimal  @db.Decimal(20, 2)
+  monthlyInstallment Decimal  @db.Decimal(20, 2)
+  totalRepayment     Decimal  @db.Decimal(20, 2)
+  totalInterest      Decimal  @db.Decimal(20, 2)
+  totalCost          Decimal  @db.Decimal(20, 2)
+  createdAt          DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("calculation_history")
+}
+
+model LoanComparison {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  offers    Json
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("loan_comparisons")
+}
+
+model InstallmentPlan {
+  id        String               @id @default(cuid())
+  userId    String
+  user      User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  note      String?
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+  payments  InstallmentPayment[]
+
+  @@index([userId, createdAt])
+  @@map("installment_plans")
+}
+
+model InstallmentPayment {
+  id        String          @id @default(cuid())
+  planId    String
+  plan      InstallmentPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  userId    String
+  amount    Decimal         @db.Decimal(20, 2)
+  dueDate   DateTime        @db.Date
+  paidAt    DateTime?
+  note      String?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@index([userId, dueDate])
+  @@index([planId, dueDate])
+  @@map("installment_payments")
+}
+
+model EducationalArticle {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  title       String
+  summary     String
+  body        String
+  category    String
+  tags        String[]
+  readMinutes Int
+  published   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([category])
+  @@map("educational_articles")
+}
