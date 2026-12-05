@@ -84,6 +84,7 @@ load_config() {
   BOT_TOKEN=""
   SUPPORT_CONTACT=""
   DB_PASSWORD=""
+  TELEGRAM_WEBHOOK_SECRET=""
   if [[ -f "${CONFIG_FILE}" ]]; then
     # shellcheck disable=SC1090
     source "${CONFIG_FILE}"
@@ -122,6 +123,7 @@ EMAIL=${EMAIL}
 BOT_TOKEN=${BOT_TOKEN}
 SUPPORT_CONTACT=${SUPPORT_CONTACT}
 DB_PASSWORD=${DB_PASSWORD}
+TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET}
 EOF
   )
   chmod 600 "${CONFIG_FILE}"
@@ -200,6 +202,8 @@ BOT_TOKEN=${BOT_TOKEN}
 AUTH_MAX_AGE_SECONDS=86400
 ALLOW_DEV_AUTH=false
 CORS_ORIGIN=https://${DOMAIN}
+WEBAPP_URL=https://${DOMAIN}
+TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET}
 SUPPORT_CONTACT=${SUPPORT_CONTACT}
 RATE_LIMIT_WINDOW_MS=60000
 RATE_LIMIT_MAX=120
@@ -432,6 +436,9 @@ main() {
   if [[ -z "${DB_PASSWORD}" ]]; then
     DB_PASSWORD="$(openssl rand -hex 24)"
   fi
+  if [[ -z "${TELEGRAM_WEBHOOK_SECRET}" ]]; then
+    TELEGRAM_WEBHOOK_SECRET="$(openssl rand -hex 32)"
+  fi
   validate_settings
   check_bot
   save_config
@@ -451,6 +458,8 @@ main() {
   if issue_certificate; then
     nginx_https
     enable_site
+    systemctl restart "${SERVICE_NAME}"
+    wait_for_api
     set_menu_button
     printf '\nReady: https://%s/\n' "${DOMAIN}"
     printf 'In BotFather, set this URL with /newapp or Configure Mini App.\n'

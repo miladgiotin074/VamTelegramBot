@@ -17,6 +17,8 @@ function env(overrides: Partial<AppEnv> = {}): AppEnv {
     allowDevAuth: true,
     corsOrigins: ['http://localhost:5173'],
     supportContact: '@vam_support',
+    webAppUrl: 'http://localhost:5173',
+    webhookSecret: '',
     rateLimitWindowMs: 60_000,
     rateLimitMax: 100,
     ...overrides,
@@ -138,5 +140,35 @@ describe('api', () => {
     expect(JSON.stringify(meta.body)).not.toContain(BOT_TOKEN);
     const health = await request(app).get('/api/health');
     expect(health.body.ok).toBe(true);
+  });
+
+  it('answers /start with an inline Mini App button', async () => {
+    const calls: Array<{ chat_id?: number; reply_markup?: unknown }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: { body?: string }) => {
+      calls.push(JSON.parse(init?.body ?? '{}') as { chat_id?: number; reply_markup?: unknown });
+      return { ok: true, json: async () => ({ ok: true }) };
+    }));
+    try {
+      const app = createApp(env({
+        webAppUrl: 'https://vamabzar.assankar.com',
+        webhookSecret: 'secret',
+      }), fakeDb());
+      const denied = await request(app).post('/api/telegram/webhook').send({
+        message: { text: '/start', chat: { id: 9, type: 'private' } },
+      });
+      expect(denied.status).toBe(401);
+
+      const ok = await request(app)
+        .post('/api/telegram/webhook')
+        .set('X-Telegram-Bot-Api-Secret-Token', 'secret')
+        .send({ message: { text: '/start', chat: { id: 9, type: 'private' } } });
+      expect(ok.status).toBe(200);
+      expect(calls[0]?.chat_id).toBe(9);
+      expect(calls[0]?.reply_markup).toEqual({
+        inline_keyboard: [[{ text: 'باز کردن همراه وام', web_app: { url: 'https://vamabzar.assankar.com/' } }]],
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

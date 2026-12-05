@@ -7,6 +7,8 @@ export interface AppEnv {
   allowDevAuth: boolean;
   corsOrigins: string[];
   supportContact: string;
+  webAppUrl: string;
+  webhookSecret: string;
   rateLimitWindowMs: number;
   rateLimitMax: number;
 }
@@ -40,6 +42,8 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
       .map((origin) => origin.trim())
       .filter(Boolean),
     supportContact: (source.SUPPORT_CONTACT ?? '').trim(),
+    webAppUrl: (source.WEBAPP_URL ?? source.CORS_ORIGIN ?? '').split(',')[0]?.trim().replace(/\/$/, '') ?? '',
+    webhookSecret: (source.TELEGRAM_WEBHOOK_SECRET ?? '').trim(),
     rateLimitWindowMs: numberValue(source.RATE_LIMIT_WINDOW_MS, 60_000),
     rateLimitMax: numberValue(source.RATE_LIMIT_MAX, 120),
   };

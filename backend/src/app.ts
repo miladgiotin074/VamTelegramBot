@@ -3,7 +3,9 @@ import express from 'express';
 import helmet from 'helmet';
 import type { PrismaClient } from '@prisma/client';
 import type { AppEnv } from './config/env.js';
+import { createTelegramWebhook } from './bot/webhook.js';
 import { errorHandler } from './middleware/error.js';
+import { asyncHandler } from './middleware/asyncHandler.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 import { createApiRouter } from './routes/index.js';
 import { createArticleService } from './services/articles.js';
@@ -29,6 +31,7 @@ export function createApp(env: AppEnv, db: PrismaClient) {
     },
   }));
   app.use(express.json({ limit: '256kb' }));
+  app.post('/api/telegram/webhook', asyncHandler(createTelegramWebhook(env)));
   app.use('/api', createRateLimiter({ windowMs: env.rateLimitWindowMs, max: env.rateLimitMax }));
   app.use('/api', createApiRouter({
     env,
