@@ -6,6 +6,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/miladgiotin074/VamTelegramBot/main/install.sh | sudo bash -s -- --reconfigure
 set -euo pipefail
 
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
+export LANGUAGE=C
 export DEBIAN_FRONTEND=noninteractive
 
 REPO_URL="https://github.com/miladgiotin074/VamTelegramBot.git"
@@ -367,6 +370,7 @@ wait_for_api() {
 }
 
 main() {
+  printf 'Hamrah Vam installer\n'
   load_config
   if [[ ! -f "${CONFIG_FILE}" || "${RECONFIGURE}" -eq 1 ]]; then
     log "Installation details"
