@@ -232,12 +232,20 @@ install_rollup_native() {
   run_as_app npm install --no-save --no-package-lock "${pkg}@${version}"
 }
 
+publish_frontend() {
+  chmod 755 /opt "${APP_DIR}" "${APP_DIR}/frontend" "${APP_DIR}/frontend/dist"
+  find "${APP_DIR}/frontend/dist" -type d -exec chmod 755 {} +
+  find "${APP_DIR}/frontend/dist" -type f -exec chmod 644 {} +
+  [[ -f "${APP_DIR}/frontend/dist/index.html" ]] || die "The frontend build did not create index.html."
+}
+
 build_app() {
   log "Building the app and migrating the database"
   chown -R "${APP_USER}:${APP_USER}" "${APP_DIR}"
   run_as_app npm ci
   install_rollup_native
   run_as_app "npm run db:generate -w backend && npm run build && npm run db:migrate && npm run db:seed"
+  publish_frontend
 }
 
 write_service() {
